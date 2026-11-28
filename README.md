@@ -1,4 +1,12 @@
-# dprint.el
+<p align="center"><img src="docs/assets/banner.png" alt="dprint.el: Format code in Emacs with the fast dprint formatter" width="880"></p>
+
+<p align="center"><strong>Format code in Emacs with the fast dprint formatter</strong></p>
+
+<p align="center"><a href="https://elispore.conao3.com/?q=repo:conao3/dprint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=dprint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/dprint.el" alt="License"></a> <a href="https://github.com/conao3/dprint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/dprint.el?style=flat" alt="GitHub stars"></a></p>
+
+<p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#configuration">Configuration</a> | <a href="#license">License</a></p>
+
+<h1>dprint.el</h1>
 
 Emacs integration for [dprint](https://dprint.dev/), a fast and pluggable code formatter.
 
