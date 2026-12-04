@@ -8,13 +8,11 @@ build:
 
 define CHECKDOC
 (progn
+  (defvar dprint-lint-failed nil)
+  (advice-add (quote checkdoc-error) :before
+              (lambda (&rest _) (setq dprint-lint-failed t)))
   (checkdoc-file "dprint.el")
-  (when (get-buffer "*warn*")
-    (with-current-buffer "*warn*"
-      (goto-char (point-min))
-      (when (re-search-forward "^dprint\\.el:[0-9]+:" nil t)
-        (princ (buffer-string))
-        (kill-emacs 1)))))
+  (when dprint-lint-failed (kill-emacs 1)))
 endef
 
 lint:
