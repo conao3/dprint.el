@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/assets/banner.png" alt="dprint.el: Planned dprint formatter integration for Emacs, with only a stub so far" width="880"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="dprint.el" width="880"></p>
 
-<p align="center"><strong>Planned dprint formatter integration for Emacs, with only a stub so far</strong></p>
+<p align="center"><strong>Format Emacs buffers with dprint</strong></p>
 
 <p align="center"><a href="https://elispore.conao3.com/?q=repo:conao3/dprint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=dprint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/dprint.el" alt="License"></a> <a href="https://github.com/conao3/dprint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/dprint.el?style=flat" alt="GitHub stars"></a></p>
 
@@ -12,7 +12,8 @@ Emacs integration for [dprint](https://dprint.dev/), a fast and pluggable code f
 
 ## Overview
 
-dprint.el provides seamless code formatting in Emacs using the dprint formatter. dprint is known for its speed and extensive plugin ecosystem, supporting TypeScript, JavaScript, JSON, Markdown, TOML, and many other formats.
+dprint.el formats local file buffers with the plugins configured for the project.
+Use it on demand or enable formatting before saving for selected buffers.
 
 ## Requirements
 
@@ -21,17 +22,10 @@ dprint.el provides seamless code formatting in Emacs using the dprint formatter.
 
 ## Installation
 
-### Using package.el
+### Using package.el on Emacs 29 or later
 
 ```elisp
-(package-install 'dprint)
-```
-
-### Using use-package
-
-```elisp
-(use-package dprint
-  :ensure t)
+(package-vc-install "https://github.com/conao3/dprint.el")
 ```
 
 ### Manual Installation
@@ -57,9 +51,22 @@ You can bind this to a key for quick access:
 (global-set-key (kbd "C-c f") #'dprint-prettify)
 ```
 
+Enable or disable formatting on save for the current buffer with
+`M-x dprint-format-on-save-mode`. To enable it for a major mode:
+
+```elisp
+(add-hook 'js-mode-hook #'dprint-format-on-save-mode)
+```
+
+If dprint reports an error, manual formatting leaves the buffer intact.
+When saving, Emacs reports the error and writes your unformatted edits.
+
 ## Configuration
 
-dprint.el uses the standard dprint configuration file (`dprint.json` or `.dprint.json`) in your project root. Refer to the [dprint configuration documentation](https://dprint.dev/config/) for setup instructions.
+dprint discovers the project configuration from the file's directory and
+applies its inclusion and exclusion rules. See the
+[dprint configuration documentation](https://dprint.dev/config/) for setup.
+Set `dprint-executable` if the executable is outside Emacs's `exec-path`.
 
 ## Related Projects
 

@@ -3,6 +3,10 @@
 ;; Copyright (C) 2022  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "25.1"))
+;; Keywords: tools
+;; URL: https://github.com/conao3/dprint.el
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -19,10 +23,13 @@
 
 ;;; Commentary:
 
-;; Code formatting powered by dprint
+;; Run M-x dprint-prettify to format a file buffer with its project's
+;; dprint configuration.  Enable `dprint-format-on-save-mode' to format
+;; the buffer before saving.
 
 ;;; Code:
 
+(require 'subr-x)
 
 (defgroup dprint nil
   "Code formatting powered by dprint."
@@ -31,10 +38,115 @@
   :link '(url-link :tag "dprint" "https://github.com/dprint/dprint")
   :link '(url-link :tag "dprint.el" "https://github.com/conao3/dprint.el"))
 
+(defcustom dprint-executable "dprint"
+  "Executable used to run dprint."
+  :type 'string)
+
+(defun dprint--location (position)
+  "Return the line and column at POSITION."
+  (save-excursion
+    (goto-char position)
+    (cons (line-number-at-pos) (current-column))))
+
+(defun dprint--position (location)
+  "Return the buffer position closest to line and column LOCATION."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line (1- (car location)))
+    (move-to-column (cdr location))
+    (point)))
+
+(defun dprint--replace (output)
+  "Apply formatter OUTPUT to the current buffer."
+  (atomic-change-group
+    (if (fboundp 'replace-buffer-contents)
+        (replace-buffer-contents output)
+      ;; Emacs 25 has no diff-based replacement primitive.
+      (let ((location (dprint--location (point)))
+            (windows
+             (mapcar (lambda (window)
+                       (list window
+                             (dprint--location (window-start window))
+                             (dprint--location (window-point window))))
+                     (get-buffer-window-list nil nil t))))
+        (delete-region (point-min) (point-max))
+        (insert-buffer-substring output)
+        (dolist (state windows)
+          (let ((window (nth 0 state)))
+            (set-window-start window (dprint--position (nth 1 state)) t)
+            (set-window-point window (dprint--position (nth 2 state)))))
+        (goto-char (dprint--position location))))))
+
+;;;###autoload
 (defun dprint-prettify ()
-  "Prettify."
-  (interactive)
-  )
+  "Format the current file buffer with dprint.
+Widen a narrowed buffer for formatting, then restore its restriction.
+Signal a user error if dprint fails."
+  (interactive "*")
+  (unless buffer-file-name
+    (user-error "Open a file before formatting with dprint"))
+  (let* ((file (expand-file-name buffer-file-name))
+         (default-directory (file-name-directory file)))
+    (when (file-remote-p file)
+      (user-error "Open a local file to format with dprint"))
+    (unless (executable-find dprint-executable)
+      (user-error "Cannot find dprint executable %s" dprint-executable))
+    (let ((output (generate-new-buffer " *dprint output*"))
+          (bounds (and (buffer-narrowed-p)
+                       (not (fboundp 'replace-buffer-contents))
+                       (cons (point-min) (point-max))))
+          stderr)
+      (unwind-protect
+          (let (locations)
+            (save-restriction
+              (widen)
+              (setq stderr (make-temp-file "dprint-stderr-"))
+              (let* ((coding-system-for-read 'utf-8)
+                     (coding-system-for-write 'utf-8-unix)
+                     (status
+                      (call-process-region (point-min) (point-max)
+                                           dprint-executable nil
+                                           (list output stderr) nil
+                                           "fmt" "--stdin" file)))
+                (unless (eq status 0)
+                  (let ((diagnostic
+                         (with-temp-buffer
+                           (insert-file-contents stderr)
+                           (string-trim (buffer-string)))))
+                    (user-error "Formatting with dprint failed (%s)%s" status
+                                (if (string-empty-p diagnostic)
+                                    ""
+                                  (concat ": " diagnostic)))))
+                ;; Avoid touching the undo list and modified flag on a no-op.
+                (unless (equal (buffer-substring-no-properties
+                                (point-min) (point-max))
+                               (with-current-buffer output (buffer-string)))
+                  (when bounds
+                    (setq locations (cons (dprint--location (car bounds))
+                                          (dprint--location (cdr bounds)))))
+                  (dprint--replace output))))
+            (when locations
+              ;; Whole-buffer replacement on Emacs 25 loses the saved bounds.
+              (widen)
+              (narrow-to-region (dprint--position (car locations))
+                                (dprint--position (cdr locations)))))
+        (kill-buffer output)
+        (when stderr (delete-file stderr))))))
+
+(defun dprint--before-save ()
+  "Format before saving, reporting any error in the echo area."
+  (condition-case err
+      (dprint-prettify)
+    (error (message "%s" (error-message-string err)))))
+
+;;;###autoload
+(define-minor-mode dprint-format-on-save-mode
+  "Format the current buffer with dprint before saving.
+If formatting fails, report the error and save the unformatted edits."
+  :lighter " dprint"
+  (if dprint-format-on-save-mode
+      (add-hook 'before-save-hook #'dprint--before-save nil t)
+    (remove-hook 'before-save-hook #'dprint--before-save t)))
 
 (provide 'dprint)
 ;;; dprint.el ends here
