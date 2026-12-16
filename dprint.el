@@ -101,7 +101,7 @@ from the visited file's directory."
         (goto-char (dprint--position location))))))
 
 (defun dprint--run (executable file config output stderr)
-  "Format FILE with EXECUTABLE, passing the CONFIG arguments.
+  "Run EXECUTABLE to format FILE, passing the CONFIG arguments.
 Send the current buffer as input and write results to OUTPUT and STDERR."
   (let* ((coding-system-for-read 'utf-8)
          (coding-system-for-write 'utf-8-unix)
