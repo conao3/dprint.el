@@ -68,6 +68,27 @@ applies its inclusion and exclusion rules. See the
 [dprint configuration documentation](https://dprint.dev/config/) for setup.
 Set `dprint-executable` if the executable is outside Emacs's `exec-path`.
 
+To use a different dprint configuration for one buffer, set
+`dprint-config-file` there. A relative path is resolved from the visited
+file's directory, not from Emacs's current working directory. Leave the
+option at `nil` to use normal project discovery.
+
+For example, to use a shared configuration one directory above the
+current file:
+
+```elisp
+(setq-local dprint-config-file "../shared-dprint.json")
+```
+
+This applies to both manual formatting and format on save. The file must
+be local and readable. As with normal project discovery, only use
+configuration files and plugins you trust.
+
+## Development
+
+Run `make check` to lint, byte-compile, and test the package. The tests
+use a local stand-in for dprint and do not require network access.
+
 ## Related Projects
 
 - [dprint](https://github.com/dprint/dprint) - The core formatter

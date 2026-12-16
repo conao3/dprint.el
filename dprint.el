@@ -42,6 +42,26 @@
   "Executable used to run dprint."
   :type 'string)
 
+(defcustom dprint-config-file nil
+  "Use this local configuration file instead of project discovery.
+When nil, let dprint discover its configuration.  Resolve relative names
+from the visited file's directory."
+  :type '(choice (const :tag "Discover the project configuration" nil)
+                 file))
+
+(defun dprint--config-arguments ()
+  "Return the optional command arguments for the configured file."
+  (when dprint-config-file
+    (unless (and (stringp dprint-config-file)
+                 (not (string-empty-p dprint-config-file)))
+      (user-error "Set dprint-config-file to a nonempty file name or nil"))
+    (let ((config (expand-file-name dprint-config-file)))
+      (when (file-remote-p config)
+        (user-error "Use a local dprint configuration file"))
+      (unless (and (file-regular-p config) (file-readable-p config))
+        (user-error "Cannot read dprint configuration file %s" config))
+      (list "--config" config))))
+
 (defun dprint--location (position)
   "Return the line and column at POSITION."
   (save-excursion
@@ -63,6 +83,7 @@
         (replace-buffer-contents output)
       ;; Emacs 25 has no diff-based replacement primitive.
       (let ((location (dprint--location (point)))
+            (mark-location (and (mark t) (dprint--location (mark t))))
             (windows
              (mapcar (lambda (window)
                        (list window
@@ -75,7 +96,32 @@
           (let ((window (nth 0 state)))
             (set-window-start window (dprint--position (nth 1 state)) t)
             (set-window-point window (dprint--position (nth 2 state)))))
+        (when mark-location
+          (set-marker (mark-marker) (dprint--position mark-location)))
         (goto-char (dprint--position location))))))
+
+(defun dprint--run (executable file config output stderr)
+  "Format FILE with EXECUTABLE, passing the CONFIG arguments.
+Send the current buffer as input and write results to OUTPUT and STDERR."
+  (let* ((coding-system-for-read 'utf-8)
+         (coding-system-for-write 'utf-8-unix)
+         (status
+          (condition-case err
+              (apply #'call-process-region (point-min) (point-max)
+                     executable nil (list output stderr) nil
+                     "fmt" (append config (list "--stdin" file)))
+            (file-error
+             (user-error "Could not run dprint: %s"
+                         (error-message-string err))))))
+    (unless (eq status 0)
+      (let ((diagnostic
+             (with-temp-buffer
+               (insert-file-contents stderr)
+               (string-trim (buffer-string)))))
+        (user-error "Formatting with dprint failed (%s)%s" status
+                    (if (string-empty-p diagnostic)
+                        ""
+                      (concat ": " diagnostic)))))))
 
 ;;;###autoload
 (defun dprint-prettify ()
@@ -83,40 +129,31 @@
 Widen a narrowed buffer for formatting, then restore its restriction.
 Signal a user error if dprint fails."
   (interactive "*")
+  (barf-if-buffer-read-only)
   (unless buffer-file-name
     (user-error "Open a file before formatting with dprint"))
   (let* ((file (expand-file-name buffer-file-name))
          (default-directory (file-name-directory file)))
     (when (file-remote-p file)
       (user-error "Open a local file to format with dprint"))
-    (unless (executable-find dprint-executable)
-      (user-error "Cannot find dprint executable %s" dprint-executable))
-    (let ((output (generate-new-buffer " *dprint output*"))
-          (bounds (and (buffer-narrowed-p)
-                       (not (fboundp 'replace-buffer-contents))
-                       (cons (point-min) (point-max))))
-          stderr)
-      (unwind-protect
-          (let (locations)
-            (save-restriction
-              (widen)
-              (setq stderr (make-temp-file "dprint-stderr-"))
-              (let* ((coding-system-for-read 'utf-8)
-                     (coding-system-for-write 'utf-8-unix)
-                     (status
-                      (call-process-region (point-min) (point-max)
-                                           dprint-executable nil
-                                           (list output stderr) nil
-                                           "fmt" "--stdin" file)))
-                (unless (eq status 0)
-                  (let ((diagnostic
-                         (with-temp-buffer
-                           (insert-file-contents stderr)
-                           (string-trim (buffer-string)))))
-                    (user-error "Formatting with dprint failed (%s)%s" status
-                                (if (string-empty-p diagnostic)
-                                    ""
-                                  (concat ": " diagnostic)))))
+    (unless (file-directory-p default-directory)
+      (user-error "Cannot format a file in a missing directory: %s"
+                  default-directory))
+    (let ((config (dprint--config-arguments))
+          (executable (executable-find dprint-executable)))
+      (unless executable
+        (user-error "Cannot find dprint executable %s" dprint-executable))
+      (let ((output (generate-new-buffer " *dprint output*"))
+            (bounds (and (buffer-narrowed-p)
+                         (not (fboundp 'replace-buffer-contents))
+                         (cons (point-min) (point-max))))
+            stderr)
+        (unwind-protect
+            (let (locations)
+              (save-restriction
+                (widen)
+                (setq stderr (make-temp-file "dprint-stderr-"))
+                (dprint--run executable file config output stderr)
                 ;; Avoid touching the undo list and modified flag on a no-op.
                 (unless (equal (buffer-substring-no-properties
                                 (point-min) (point-max))
@@ -124,14 +161,14 @@ Signal a user error if dprint fails."
                   (when bounds
                     (setq locations (cons (dprint--location (car bounds))
                                           (dprint--location (cdr bounds)))))
-                  (dprint--replace output))))
-            (when locations
-              ;; Whole-buffer replacement on Emacs 25 loses the saved bounds.
-              (widen)
-              (narrow-to-region (dprint--position (car locations))
-                                (dprint--position (cdr locations)))))
-        (kill-buffer output)
-        (when stderr (delete-file stderr))))))
+                  (dprint--replace output)))
+              (when locations
+                ;; Whole-buffer replacement on Emacs 25 loses the saved bounds.
+                (widen)
+                (narrow-to-region (dprint--position (car locations))
+                                  (dprint--position (cdr locations)))))
+          (kill-buffer output)
+          (when stderr (delete-file stderr)))))))
 
 (defun dprint--before-save ()
   "Format before saving, reporting any error in the echo area."

@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'ert)
 (require 'dprint)
 
@@ -17,6 +18,7 @@
   `(let* ((directory (make-temp-file "dprint-test-" t))
           (file (expand-file-name "入力 file.json" directory))
           (dprint-executable (expand-file-name "dprint" directory))
+          (dprint-config-file nil)
           (process-environment (copy-sequence process-environment))
           (make-backup-files nil)
           (create-lockfiles nil)
@@ -26,13 +28,20 @@
            (with-temp-file (expand-file-name "dprint.json" directory))
            (with-temp-file dprint-executable
              (insert "#!/bin/sh\n"
-                     "test \"$#\" -eq 3 && test \"$1\" = fmt && "
-                     "test \"$2\" = --stdin && "
-                     "test \"$3\" = \"$DPRINT_TEST_FILE\" && "
+                     "test \"$1\" = fmt || exit 42\n"
+                     "shift\n"
+                     "if test -n \"$DPRINT_TEST_CONFIG\"; then\n"
+                     "  test \"$1\" = --config && "
+                     "test \"$2\" = \"$DPRINT_TEST_CONFIG\" || exit 43\n"
+                     "  shift 2\n"
+                     "fi\n"
+                     "test \"$#\" -eq 2 && test \"$1\" = --stdin && "
+                     "test \"$2\" = \"$DPRINT_TEST_FILE\" && "
                      "test -f dprint.json || exit 42\n"
                      ,script "\n"))
            (set-file-modes dprint-executable #o700)
            (setenv "DPRINT_TEST_FILE" file)
+           (setenv "DPRINT_TEST_CONFIG" nil)
            (setq buffer (find-file-noselect file))
            (with-current-buffer buffer ,@body))
        (when (buffer-live-p buffer)
@@ -47,6 +56,48 @@
       (dprint-prettify))
     (should (equal (buffer-string) "{\"name\": \"日本語😀\"}\n"))
     (should-not (file-exists-p buffer-file-name))))
+
+(ert-deftest dprint-test-uses-explicit-config-from-file-directory ()
+  (dprint-test--with-file "sed 's/:/: /'"
+    (let* ((dprint-config-file "formatter 設定.json")
+           (config (expand-file-name dprint-config-file directory))
+           (default-directory temporary-file-directory))
+      (with-temp-file config (insert "{}\n"))
+      (setenv "DPRINT_TEST_CONFIG" config)
+      (insert "{\"a\":1}\n")
+      (call-interactively #'dprint-prettify)
+      (should (equal (buffer-string) "{\"a\": 1}\n")))))
+
+(ert-deftest dprint-test-uses-absolute-config-on-save ()
+  (dprint-test--with-file "sed 's/:/: /'"
+    (let ((dprint-config-file (expand-file-name "alternate.json" directory)))
+      (with-temp-file dprint-config-file (insert "{}\n"))
+      (setenv "DPRINT_TEST_CONFIG" dprint-config-file)
+      (dprint-format-on-save-mode 1)
+      (insert "{\"a\":1}\n")
+      (save-buffer)
+      (should (equal (with-temp-buffer
+                       (insert-file-contents file)
+                       (buffer-string))
+                     "{\"a\": 1}\n")))))
+
+(ert-deftest dprint-test-rejects-invalid-config-before-starting ()
+  (dprint-test--with-file "exit 99"
+    (insert "{\"a\":1}\n")
+    (dolist (setting (list "" 'invalid "missing.json" directory
+                           "/ssh:dprint-test.invalid:/config.json"))
+      (let ((dprint-config-file setting))
+        (should (string-match-p
+                 "dprint.config"
+                 (error-message-string
+                  (should-error (dprint-prettify) :type 'user-error))))))
+    (should (equal (buffer-string) "{\"a\":1}\n"))))
+
+(ert-deftest dprint-test-replaces-buffer-with-empty-output ()
+  (dprint-test--with-file "cat >/dev/null"
+    (insert "remove this\n")
+    (dprint-prettify)
+    (should (equal (buffer-string) ""))))
 
 (ert-deftest dprint-test-unchanged-output-does-not-edit-buffer ()
   (dprint-test--with-file "cat"
@@ -134,6 +185,70 @@
         (should (looking-at "here"))
         (should (= (1+ start) (window-start window)))
         (should (= 2 (window-hscroll window)))))))
+
+(ert-deftest dprint-test-legacy-replacement-preserves-point-mark-and-narrowing ()
+  (dprint-test--with-file "sed '1s/^/ /;2s/:/: /'"
+    (insert "{\n\"a\":1,\n\"b\":2\n}\n")
+    (goto-char (point-min))
+    (forward-line 1)
+    (set-mark (+ 2 (point)))
+    (narrow-to-region (point) (line-beginning-position 2))
+    (forward-char 1)
+    (cl-letf (((symbol-function 'replace-buffer-contents) nil))
+      (dprint-prettify))
+    (should (buffer-narrowed-p))
+    (should (= (point) (1+ (point-min))))
+    (should (= (mark) (+ 2 (point-min))))
+    (should (equal (buffer-string) "\"a\": 1,\n"))
+    (widen)
+    (should (equal (buffer-string) " {\n\"a\": 1,\n\"b\":2\n}\n"))))
+
+(ert-deftest dprint-test-reports-launch-error-and-cleans-up ()
+  (dprint-test--with-file "exit 99"
+    (insert "original text\n")
+    (let (output stderr)
+      (cl-letf (((symbol-function 'call-process-region)
+                 (lambda (_start _end _program _delete destination
+                          _display &rest _args)
+                   (setq output (car destination)
+                         stderr (cadr destination))
+                   (signal 'file-missing '("Failed to start test formatter")))))
+        (should (string-match-p
+                 "Could not run dprint:.*Failed to start test formatter"
+                 (error-message-string
+                  (should-error (dprint-prettify) :type 'user-error)))))
+      (should stderr)
+      (should-not (file-exists-p stderr))
+      (should output)
+      (should-not (buffer-live-p output)))
+    (should (equal (buffer-string) "original text\n"))))
+
+(ert-deftest dprint-test-rejects-read-only-buffer-before-starting ()
+  (dprint-test--with-file "exit 99"
+    (insert "original text\n")
+    (let ((buffer-read-only t))
+      (should-error (dprint-prettify) :type 'buffer-read-only))
+    (should (equal (buffer-string) "original text\n"))))
+
+(ert-deftest dprint-test-rejects-non-file-and-remote-buffers ()
+  (with-temp-buffer
+    (should (string-match-p
+             "Open a file"
+             (error-message-string
+              (should-error (dprint-prettify) :type 'user-error))))
+    (let ((buffer-file-name "/ssh:dprint-test.invalid:/example.json"))
+      (should (string-match-p
+               "Open a local file"
+               (error-message-string
+                (should-error (dprint-prettify) :type 'user-error)))))))
+
+(ert-deftest dprint-test-reports-missing-file-directory ()
+  (dprint-test--with-file "exit 99"
+    (let ((buffer-file-name (expand-file-name "missing/example.json" directory)))
+      (should (string-match-p
+               "missing directory"
+               (error-message-string
+                (should-error (dprint-prettify) :type 'user-error)))))))
 
 (ert-deftest dprint-test-reports-missing-executable ()
   (dprint-test--with-file "cat"
