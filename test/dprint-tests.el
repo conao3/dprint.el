@@ -212,7 +212,7 @@
                           _display &rest _args)
                    (setq output (car destination)
                          stderr (cadr destination))
-                   (signal 'file-missing '("Failed to start test formatter")))))
+                   (signal 'file-error '("Failed to start test formatter")))))
         (should (string-match-p
                  "Could not run dprint:.*Failed to start test formatter"
                  (error-message-string
