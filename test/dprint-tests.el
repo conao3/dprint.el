@@ -203,6 +203,41 @@
     (widen)
     (should (equal (buffer-string) " {\n\"a\": 1,\n\"b\":2\n}\n"))))
 
+(ert-deftest dprint-test-preserves-bytes-in-unibyte-buffer ()
+  (dolist (legacy '(nil t))
+    (dprint-test--with-file "sed 's/:/: /'"
+      (set-buffer-multibyte nil)
+      (setq buffer-file-coding-system 'no-conversion)
+      (insert (encode-coding-string "{\"a\":\"日本語😀\"}\r\n" 'utf-8))
+      (if legacy
+          (cl-letf (((symbol-function 'replace-buffer-contents) nil))
+            (dprint-prettify))
+        (dprint-prettify))
+      (should-not enable-multibyte-characters)
+      (should (equal (buffer-string)
+                     (encode-coding-string "{\"a\": \"日本語😀\"}\r\n"
+                                           'utf-8))))))
+
+(ert-deftest dprint-test-reports-utf8-error-in-unibyte-buffer ()
+  (dprint-test--with-file "printf '構文エラー\n' >&2; exit 7"
+    (set-buffer-multibyte nil)
+    (insert "{invalid")
+    (should (string-match-p
+             "構文エラー"
+             (error-message-string
+              (should-error (dprint-prettify) :type 'user-error))))))
+
+(ert-deftest dprint-test-unquotes-file-and-config-names ()
+  (dprint-test--with-file "sed 's/:/: /'"
+    (let* ((config (expand-file-name "alternate.json" directory))
+           (dprint-config-file (concat "/:" config))
+           (buffer-file-name (concat "/:" file)))
+      (with-temp-file config (insert "{}\n"))
+      (setenv "DPRINT_TEST_CONFIG" config)
+      (insert "{\"a\":1}\n")
+      (dprint-prettify)
+      (should (equal (buffer-string) "{\"a\": 1}\n")))))
+
 (ert-deftest dprint-test-reports-launch-error-and-cleans-up ()
   (dprint-test--with-file "exit 99"
     (insert "original text\n")

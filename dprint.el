@@ -49,6 +49,10 @@ from the visited file's directory."
   :type '(choice (const :tag "Discover the project configuration" nil)
                  file))
 
+(defun dprint--process-file-name (file)
+  "Return absolute local FILE without the Emacs \"/:\" quoting prefix."
+  (if (string-prefix-p "/:" file) (substring file 2) file))
+
 (defun dprint--config-arguments ()
   "Return the optional command arguments for the configured file."
   (when dprint-config-file
@@ -60,7 +64,7 @@ from the visited file's directory."
         (user-error "Use a local dprint configuration file"))
       (unless (and (file-regular-p config) (file-readable-p config))
         (user-error "Cannot read dprint configuration file %s" config))
-      (list "--config" config))))
+      (list "--config" (dprint--process-file-name config)))))
 
 (defun dprint--location (position)
   "Return the line and column at POSITION."
@@ -104,12 +108,20 @@ from the visited file's directory."
   "Run EXECUTABLE to format FILE, passing the CONFIG arguments.
 Send the current buffer as input and write results to OUTPUT and STDERR."
   (let* ((coding-system-for-read 'utf-8)
-         (coding-system-for-write 'utf-8-unix)
          (status
           (condition-case err
-              (apply #'call-process-region (point-min) (point-max)
-                     executable nil (list output stderr) nil
-                     "fmt" (append config (list "--stdin" file)))
+              ;; A unibyte buffer holds the file's bytes, not characters.
+              (let ((coding-system-for-read
+                     (if enable-multibyte-characters 'utf-8 'no-conversion))
+                    (coding-system-for-write
+                     (if enable-multibyte-characters
+                         'utf-8-unix
+                       'no-conversion)))
+                (apply #'call-process-region (point-min) (point-max)
+                       executable nil (list output stderr) nil
+                       "fmt" (append config
+                                     (list "--stdin"
+                                           (dprint--process-file-name file)))))
             (file-error
              (user-error "Could not run dprint: %s"
                          (error-message-string err))))))
@@ -147,7 +159,9 @@ Signal a user error if dprint fails."
             (bounds (and (buffer-narrowed-p)
                          (not (fboundp 'replace-buffer-contents))
                          (cons (point-min) (point-max))))
+            (multibyte enable-multibyte-characters)
             stderr)
+        (with-current-buffer output (set-buffer-multibyte multibyte))
         (unwind-protect
             (let (locations)
               (save-restriction
