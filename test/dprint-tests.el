@@ -287,7 +287,10 @@
 
 (ert-deftest dprint-test-reports-missing-executable ()
   (dprint-test--with-file "cat"
-    (let ((dprint-executable (expand-file-name "missing" directory)))
-      (should-error (dprint-prettify) :type 'user-error))))
+    (let* ((dprint-executable (expand-file-name "missing" directory))
+           (err (should-error (dprint-prettify) :type 'user-error))
+           (message (error-message-string err)))
+      (should (string-match-p "Cannot find dprint executable" message))
+      (should (string-match-p (regexp-quote dprint-executable) message)))))
 
 ;;; dprint-tests.el ends here
