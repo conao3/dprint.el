@@ -4,100 +4,53 @@
 
 <p align="center"><a href="https://elispore.conao3.com/?q=repo:conao3/dprint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=dprint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/dprint.el" alt="License"></a> <a href="https://github.com/conao3/dprint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/dprint.el?style=flat" alt="GitHub stars"></a></p>
 
-<p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#configuration">Configuration</a> | <a href="#license">License</a></p>
+<p align="center"><a href="#quick-start">Quick Start</a> | <a href="#example">Example</a> | <a href="#configuration">Configuration</a> | <a href="#license">License</a></p>
 
-<h1>dprint.el</h1>
+Running external formatters by hand interrupts editing, and naive buffer replacement resets point, window scroll, and undo state even when formatting produces no changes. `dprint.el` formats local file buffers via `dprint fmt --stdin <file>` while preserving cursor position and skipping buffer writes on no-op runs.
 
-Emacs integration for [dprint](https://dprint.dev/), a fast and pluggable code formatter.
+## Quick Start
 
-## Overview
+Requires Emacs 25.1+ and `dprint` on your `PATH`.
 
-dprint.el formats local file buffers with the plugins configured for the project.
-Use it on demand or enable formatting before saving for selected buffers.
-
-## Requirements
-
-- Emacs 25.1 or later
-- [dprint](https://dprint.dev/install/) installed and available in your PATH
-
-## Installation
-
-### Using package.el on Emacs 29 or later
+On Emacs 29+:
 
 ```elisp
 (package-vc-install "https://github.com/conao3/dprint.el")
 ```
 
-### Manual Installation
-
-Clone this repository and add it to your load path:
+Or add a local checkout to `load-path`:
 
 ```elisp
 (add-to-list 'load-path "/path/to/dprint.el")
 (require 'dprint)
 ```
 
-## Usage
+## Example
 
-Format the current buffer:
-
-```
-M-x dprint-prettify
-```
-
-You can bind this to a key for quick access:
+Format the current buffer on demand with `M-x dprint-prettify`, or enable automatic formatting on save for specific major modes:
 
 ```elisp
-(global-set-key (kbd "C-c f") #'dprint-prettify)
+(require 'dprint)
+
+(add-hook 'typescript-ts-mode-hook #'dprint-format-on-save-mode)
+(add-hook 'json-ts-mode-hook #'dprint-format-on-save-mode)
 ```
 
-Enable or disable formatting on save for the current buffer with
-`M-x dprint-format-on-save-mode`. To enable it for a major mode:
-
-```elisp
-(add-hook 'js-mode-hook #'dprint-format-on-save-mode)
-```
-
-If dprint reports an error, manual formatting leaves the buffer intact.
-When saving, Emacs reports the error and writes your unformatted edits.
+When `dprint-format-on-save-mode` encounters a formatter error during `before-save-hook`, it prints the error message in the echo area and allows the save to proceed with your edits intact.
 
 ## Configuration
 
-dprint discovers the project configuration from the file's directory and
-applies its inclusion and exclusion rules. See the
-[dprint configuration documentation](https://dprint.dev/config/) for setup.
-Set `dprint-executable` if the executable is outside Emacs's `exec-path`.
+| Variable | Default | Description |
+| --- | --- | --- |
+| `dprint-executable` | `"dprint"` | Path or command name for the `dprint` binary. |
+| `dprint-config-file` | `nil` | Optional explicit path to a local `dprint.json` configuration file. |
 
-To use a different dprint configuration for one buffer, set
-`dprint-config-file` there. A relative path is resolved from the visited
-file's directory, not from Emacs's current working directory. Leave the
-option at `nil` to use normal project discovery.
+## Capabilities
 
-For example, to use a shared configuration one directory above the
-current file:
-
-```elisp
-(setq-local dprint-config-file "../shared-dprint.json")
-```
-
-This applies to both manual formatting and format on save. The file must
-be local and readable. As with normal project discovery, only use
-configuration files and plugins you trust.
-
-## Development
-
-Run `make check` to lint, byte-compile, and test the package. The tests
-use a local stand-in for dprint and do not require network access.
-
-## Related Projects
-
-- [dprint](https://github.com/dprint/dprint) - The core formatter
-- [dprint plugins](https://dprint.dev/plugins/) - Available formatting plugins
+- **Safe buffer replacement**: `dprint-prettify` widens narrowed buffers and restores the restriction afterward. It uses `replace-buffer-contents` when available, falls back to preserving point, mark, and window positions on Emacs 25, handles both unibyte and multibyte buffers, and avoids touching undo or modified state when output matches the buffer.
+- **Clear error handling**: Rejects read-only buffers, non-file buffers, remote files, missing directories, missing executables, and unreadable or non-local config files. Non-zero `dprint` exits raise a `user-error` containing stderr diagnostics.
+- **Format on save**: `dprint-format-on-save-mode` attaches `dprint--before-save` locally to `before-save-hook`.
 
 ## License
 
-This project is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
-
-## Author
-
-Naoya Yamashita ([@conao3](https://github.com/conao3))
+Licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
